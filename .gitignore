@@ -1,0 +1,43 @@
+# secrets — never commit
+.credentials/
+.env
+.env.*
+!.env.example
+
+# local artefacts
+.venv/
+__pycache__/
+*.pyc
+/markers/
+calibration.json
+*.iso
+*.log
+.DS_Store
+
+# local model blobs
+local/models/
+
+# coverage data
+.coverage
+htmlcov/
+
+# coverage writes .coverage.<host>.<pid> under xdist and parallel runs
+.coverage*
+
+# macOS duplicates files with a " 2" suffix on case-insensitive collisions;
+# they are never wanted and were nearly committed once
+*\ [0-9].py
+*\ [0-9].md
+
+# pip install -e metadata
+*.egg-info/
+
+# Machine-specific calibration and keys
+state/hri/
+
+# hand-in zips from scripts/package_submission.sh
+dist/
+# tool caches
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/

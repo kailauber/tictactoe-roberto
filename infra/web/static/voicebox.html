@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roberto</title>
+<style>
+/* The voice box: the laptop beside the robot is his voice and ears, not a
+   game screen. One calm waveform; the game page is /operator. */
+:root {
+  --ink: #070c18;
+  --dim: #3d4c70;
+  --text: #c9d6f0;
+  --font: ui-rounded, "SF Pro Rounded", "Nunito", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+html, body { height: 100%; margin: 0; }
+body { background: radial-gradient(1100px 650px at 50% 50%, #0f1a31 0%, var(--ink) 72%); overflow: hidden; font-family: var(--font); }
+body.live { cursor: none; }
+#wave { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+#start { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px; text-align: center; color: var(--text); font-size: 22px; background: #070c18b0; cursor: pointer; }
+#start small { color: var(--dim); font-size: 14px; }
+#start[hidden] { display: none; }
+#note { position: fixed; left: 0; right: 0; bottom: 18px; text-align: center; color: var(--dim); font-size: 13px; opacity: 0; transition: opacity .6s; pointer-events: none; }
+#note.on { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="wave" role="img" aria-label="Roberto's voice"></canvas>
+<div id="start" role="button" tabindex="0" hidden>Click to wake Roberto's voice and ears<small>F full screen &middot; D mic check &middot; Shift+N new game &middot; Shift+R reset arm &middot; the game page is /operator</small></div>
+<div id="note" role="status" aria-live="polite"></div>
+<script src="/static/voice.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  let state = null, ws = null, backoff = 500, started = false;
+  let level = 0, threshold = 0;  // the person's loudness (local mic) and what speech must pass
+  let debug = false, lastDebug = 0;  // D: the mic's phase and level in the note line
+
+  // ---------- one dim line at the bottom, for the operator ----------
+  let noteTimer = null;
+  function note(text, ms) {
+    const n = $("note");
+    n.textContent = text; n.classList.toggle("on", !!text);
+    clearTimeout(noteTimer);
+    if (text && ms) noteTimer = setTimeout(() => n.classList.remove("on"), ms);
+  }
+
+  function send(obj) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) { note("Not connected to Roberto", 2600); return false; }
+    ws.send(JSON.stringify(obj)); return true;
+  }
+
+  const voice = RobertoVoice.createVoice({
+    send,
+    toast: (t) => note(t, 3000),
+    dialogue: () => (state && state.dialogue) || [],
+    onLevel: (rms, thr) => { level = rms; threshold = thr || 0; },
+  });
+
+  // Voice and ears start on load, no click. If Chrome holds the mic's audio
+  // until a click or key press, voice.js says so and wakes on the first one.
+  function start() {
+    if (started) return;
+    started = true;
+    $("start").hidden = true;
+    document.body.classList.add("live");
+    voice.startMic().catch(() => note("Could not start the microphone", 4000));
+  }
+  $("start").addEventListener("click", start);
+  // The laptop faces the player: a stray key must not start a game or move
+  // the arm (Reset Arm is a motion), so the operator's keys need Shift, and
+  // the key that wakes the page does nothing else.
+  document.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!started) { start(); return; }
+    const k = e.key.toLowerCase();
+    if (e.shiftKey && k === "n") { e.preventDefault(); if (send({ cmd: "new_game" })) note("New game", 1500); }
+    else if (e.shiftKey && k === "r") { e.preventDefault(); if (send({ cmd: "reset_arm" })) note("Reset arm", 1500); }
+    else if (k === "d") { debug = !debug; if (!debug) note(""); }
+    else if (k === "f") {
+      e.preventDefault();
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen().catch(() => {});
+    }
+  });
+
+  // ---------- websocket ----------
+  function connect() {
+    const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws";
+    try { ws = new WebSocket(url); } catch (e) { return retry(); }
+    ws.onopen = () => { backoff = 500; note(""); };
+    ws.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      // His loudness only from the level messages: a state push carries an old one.
+      if (!("seq" in m) && typeof m.speech_level === "number") { speechLevel = m.speech_level; levelAt = performance.now(); }
+      if (m.error) note(m.error, 3000);
+      else if ("seq" in m && Array.isArray(m.board)) { state = m; voice.speakFresh(m, started); voice.macSpeech(m); }
+    };
+    ws.onclose = () => retry();
+    ws.onerror = () => { try { ws.close(); } catch (e) { /* closing anyway */ } };
+  }
+  let retryTimer = null;
+  function retry() {
+    if (retryTimer) return;
+    note("Reconnecting to Roberto...");
+    retryTimer = setTimeout(() => { retryTimer = null; connect(); }, backoff);
+    backoff = Math.min(backoff * 1.7, 5000);
+  }
+
+  // ---------- the waveform ----------
+  // Calm and stylised: a thin line that breathes while Roberto is quiet,
+  // three layered waves while he speaks (Kokoro sends his real loudness,
+  // speech_level ~20 a second; say and the browser give none, so a
+  // syllable-like envelope drives them), a pale wave while the mic hears the
+  // person. His colour follows his mood, slowly.
+  const cv = $("wave"), ctx = cv.getContext("2d");
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const CYAN = [92, 242, 255], WARM = [255, 196, 92], BLUE = [104, 140, 255], CORAL = [255, 112, 96], VIOLET = [176, 152, 255];
+  const TINT = {
+    idle: CYAN, waiting: CYAN, thinking: VIOLET, confused: VIOLET, surprised: [62, 224, 138],
+    happy: WARM, celebrate: WARM, laughing: WARM, sad: BLUE, mad: CORAL, caught_cheating: CORAL,
+  };
+  const PERSON = [205, 216, 240];
+  let W = 0, H = 0;
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = cv.clientWidth; H = cv.clientHeight;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  const rgba = (c, a) => "rgba(" + c.map(Math.round).join(",") + "," + a + ")";
+  function wave(phase, A, cycles, colour, alpha, width) {
+    const mid = H / 2, n = Math.max(80, Math.floor(W / 5));
+    ctx.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const x = i / n, taper = Math.pow(Math.sin(Math.PI * x), 2);  // calm at the edges
+      const y = mid + A * taper * Math.sin(2 * Math.PI * cycles * x + phase);
+      if (i) ctx.lineTo(x * W, y); else ctx.moveTo(0, y);
+    }
+    ctx.strokeStyle = rgba(colour, alpha);
+    ctx.lineWidth = width;
+    ctx.shadowColor = rgba(colour, 0.7);
+    ctx.shadowBlur = 16;
+    ctx.stroke();
+  }
+  // How loud he "speaks" at time t: syllables (~5 a second) inside phrases.
+  const syllables = (t) => 0.3 + 0.7 * Math.abs(Math.sin(t * 5.1) * Math.sin(t * 1.9 + 0.7));
+
+  // The pale wave is the person's turn: it shows the moment the mic listens
+  // (speak now), grows with their voice, and pulses while their words are
+  // transcribed; it is gone while Roberto talks and while his voice dies away.
+  function personWave(ph, lvl, t) {
+    if (ph === "listening") return 0.22 + Math.min(0.4, lvl * 25);
+    if (ph === "hearing") return 0.5 + Math.min(0.5, lvl * 30);
+    if (ph === "thinking") return 0.3 + 0.1 * Math.sin(t * 4);
+    return 0;
+  }
+  // What his waves grow towards: under Kokoro its level while it is fresh,
+  // else calm (between chunks, a say fallback line); say and the browser: the
+  // syllables.
+  let speechLevel = 0, levelAt = -Infinity;
+  const LEVEL_FRESH_MS = 300;
+  function voiceTarget(talking, t, now) {
+    if (!talking) return 0;
+    if (state && state.tts === "kokoro") return now - levelAt < LEVEL_FRESH_MS ? 0.12 + 0.88 * speechLevel : 0;
+    return syllables(t);
+  }
+  window.__voicebox = { personWave, voiceTarget };  // for the tests
+
+  let amp = 0, you = 0, colour = CYAN.slice();
+  const t0 = performance.now();
+  function frame(now) {
+    const t = (now - t0) / 1000, go = still ? 0 : 1;
+    const ph = voice.phase();
+    const talking = ph === "speaking";
+    const goal = voiceTarget(talking, t, now);
+    amp += (goal - amp) * (!talking ? 0.06 : goal > amp ? 0.3 : 0.18);  // eased: up quickly, down softer
+    const yours = personWave(ph, level, t * go);
+    you += (yours - you) * (yours > you ? 0.35 : 0.25);  // in at once (~0.1 s), out fast
+    if (debug && now - lastDebug > 250) {
+      lastDebug = now;
+      note(ph + " \u00b7 mic " + level.toFixed(3) + (threshold ? " / speech above " + threshold.toFixed(3) : ""));
+    }
+    const want = TINT[(state && state.emotion) || "idle"] || CYAN;
+    colour = colour.map((c, i) => c + (want[i] - c) * 0.03);
+
+    ctx.clearRect(0, 0, W, H);
+    const big = H * 0.3, breath = H * 0.012 * (1 + 0.4 * Math.sin(t * 0.9 * go));
+    if (you > 0.01) wave(t * 2.2 * go, big * 0.4 * you, 2.2, PERSON, 0.35 + 0.45 * Math.min(1, you * 2), 1.7);
+    if (amp > 0.02) {
+      wave(-t * 4.1 * go + 1.1, big * amp * 0.55, 2.7, colour, 0.35 * amp, 1.5);
+      wave(t * 5.3 * go + 2.3, big * amp * 0.35, 3.6, colour, 0.25 * amp, 1.2);
+    }
+    const listen = ph === "listening" || ph === "hearing" || ph === "thinking";
+    wave(t * 3.2 * go, Math.max(breath, big * amp), 1.6, colour, listen ? 0.45 : 0.9, 2.6);  // his line steps back
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  fetch("/state").then((r) => r.json()).then((s) => { if (!state) { state = s; voice.speakFresh(s, false); } }).catch(() => {});
+  connect();
+  start();
+  // An /operator or /play tab in this browser leaves the mic and voice to the voice box.
+  if ("BroadcastChannel" in window) {
+    const box = new BroadcastChannel("roberto-voice");
+    box.onmessage = (e) => { if (e.data === "who") box.postMessage("voicebox"); };
+    box.postMessage("voicebox");
+  }
+})();
+</script>
+</body>
+</html>

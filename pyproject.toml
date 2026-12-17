@@ -1,0 +1,82 @@
+[project]
+name = "hri-tictactoe"
+version = "1.0.0"
+description = "A UR3e robot that plays tic-tac-toe, sees, listens and talks"
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+# Tests and the web simulator need no audio or robot drivers.
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ruff",
+    "mypy",
+    "pyyaml",
+    "numpy",
+    # Contrib build: OpenCV 5 moved HOGDescriptor (token_shape.py) out of the
+    # main package. Tests render synthetic scenes and read ArUco boards.
+    "opencv-contrib-python-headless",
+    "fastapi",     # infra/web/server.py, the arena UI
+    "uvicorn[standard]",
+    "httpx2",      # Starlette TestClient
+]
+
+# mediapipe pulls in a second OpenCV that clashes with the contrib 5.0 build,
+# so install it on its own: pip install --no-deps mediapipe==1.2.3, then
+# pip install absl-py flatbuffers matplotlib (2026-11-27, mac/person.py).
+mac = [
+    "websockets",
+    "sounddevice",
+    "webrtcvad",
+    "setuptools<81",  # webrtcvad imports pkg_resources, removed in 81
+    "numpy",
+    "opencv-contrib-python",  # HOGDescriptor for the X/O classifier (OpenCV 5)
+    "absl-py",       # mediapipe, installed with --no-deps (see above)
+    "flatbuffers",
+    "matplotlib",
+]
+
+# Optional local speech models.
+tts = ["kokoro-onnx>=0.4"]
+stt = ["mlx-whisper; platform_machine == 'arm64' and sys_platform == 'darwin'"]
+voice = [
+    "kokoro-onnx>=0.4",
+    "mlx-whisper; platform_machine == 'arm64' and sys_platform == 'darwin'",
+]
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["core", "mac"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "infra", "infra/tools", "ros2_ws/src/hri_tictactoe", "scripts"]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RET", "ARG", "PTH"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ARG"]
+"ros2_ws/*" = ["ARG002"]
+
+[tool.mypy]
+python_version = "3.12"
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+exclude = ["ros2_ws/", "\\.venv"]
+
+[[tool.mypy.overrides]]
+module = ["cv2.*", "numpy.*", "sounddevice.*", "webrtcvad.*", "websockets.*",
+          "mediapipe.*"]
+ignore_missing_imports = true

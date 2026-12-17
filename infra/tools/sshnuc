@@ -1,0 +1,22 @@
+#!/bin/zsh
+# SSH into the lab NUC. Exit status is preserved: piping through grep would
+# replace it with grep's, which returns 1 on empty output.
+# HRI_NUC_IP overrides the address (scripts/find_nuc.sh finds it on DHCP).
+NUC="${HRI_NUC_IP:-192.168.1.122}"
+KEY=~/.ssh/id_ed25519_hri; [ -f "$KEY" ] || KEY=~/.hri/id_ed25519_hri
+OPTS=(-i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+      -o BatchMode=yes -o ConnectTimeout=15)
+# No ControlMaster: a wedged shared master hung every call behind it, the halt
+# too (lab, 2026-11-18). Each call opens its own connection.
+# --stream: output as it comes (long-running readers); the default below
+# holds it all until ssh exits.
+if [ "$1" = "--stream" ]; then
+    shift
+    exec ssh "${OPTS[@]}" -o LogLevel=ERROR "robo@$NUC" "$@"
+fi
+out=$(mktemp)
+ssh "${OPTS[@]}" "robo@$NUC" "$@" >"$out" 2>&1
+rc=$?
+grep -v "Warning: Permanently" "$out"
+rm -f "$out"
+exit $rc
